@@ -34,7 +34,14 @@
 </div>
 
 <div class="list">
+  {% set n_off = slides|rejectattr('active')|list|length %}
   {% for s in slides %}
+  {% if not s.active and s.group_first %}
+  <div class="list-sep" id="desactives">
+    <h2>Désactivés <span class="count">{{ n_off }}</span></h2>
+    <p class="muted small">Ne passent pas à l'écran. Réactivé, un contenu reprend sa place dans l'ordre de passage.</p>
+  </div>
+  {% endif %}
   <article class="row c-{{ s.type }} {% if not s.live %}is-off{% endif %}" data-id="{{ s.id }}">
     <div class="thumb">
       {% if s.media_type == 'video' %}<video src="{{ url_for('uploaded', name=s.image) }}#t=1" muted preload="metadata"></video><span class="play">▶</span>
@@ -65,8 +72,9 @@
     </div>
     <div class="actions">
       <div class="move">
-        {% for dir, sym, label, off in [('first', '⤒', 'Placer en premier', loop.first), ('up', '↑', 'Monter', loop.first),
-                                        ('down', '↓', 'Descendre', loop.last), ('last', '⤓', 'Placer en dernier', loop.last)] %}
+        {# Déplacement à l'intérieur du groupe affiché : contenus actifs, ou contenus désactivés #}
+        {% for dir, sym, label, off in [('first', '⤒', 'Placer en premier', s.group_first), ('up', '↑', 'Monter', s.group_first),
+                                        ('down', '↓', 'Descendre', s.group_last), ('last', '⤓', 'Placer en dernier', s.group_last)] %}
         <form method="post" action="{{ url_for('slide_move', sid=s.id, direction=dir) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="icon" title="{{ label }}" aria-label="{{ label }}" {% if off %}disabled{% endif %}>{{ sym }}</button></form>
         {% endfor %}
       </div>

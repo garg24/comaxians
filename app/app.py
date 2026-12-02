@@ -677,7 +677,11 @@ def uploaded(name):
 @app.route("/admin")
 @login_required
 def admin():
-    rows = get_db().execute("SELECT * FROM slides ORDER BY position, id").fetchall()
+    # Contenus désactivés regroupés en fin de liste, pour la lisibilité (tri stable : l'ordre de
+    # passage est gardé dans chaque groupe). Leur position n'est pas modifiée : réactivé, un
+    # contenu reprend sa place dans l'ordre de passage.
+    rows = sorted(get_db().execute("SELECT * FROM slides ORDER BY position, id").fetchall(),
+                  key=lambda r: not r["active"])
     today = date.today().isoformat()
     ents = entity_list()
     slides = [dict(r) | {"live": is_live(r, today), "media_type": media_type(r["image"]),
@@ -692,6 +696,10 @@ def admin():
             s["waiting"] = s["live"]
             s["live"] = False
         s["mail"] = mail_badge(r, settings, now)
+    # Bornes de chaque groupe (actifs / désactivés) : les flèches ne font pas changer de groupe
+    for i, s in enumerate(slides):
+        s["group_first"] = i == 0 or bool(slides[i - 1]["active"]) != bool(s["active"])
+        s["group_last"] = i == len(slides) - 1 or bool(slides[i + 1]["active"]) != bool(s["active"])
     return render_template("admin.html", slides=slides, types=SLIDE_TYPES)
 
 
@@ -1189,20 +1197,35 @@ def slide_toggle(sid):
     db.execute("UPDATE slides SET active = 1 - active, updated_at=? WHERE id=?",
                (datetime.now().isoformat(timespec="seconds"), sid))
     db.commit()
-    return redirect(url_for("admin"))
+    row = db.execute("SELECT active FROM slides WHERE id=?", (sid,)).fetchone()
+    if not row:
+        return redirect(url_for("admin"))
+    flash("Contenu activé : il reprend sa place dans l'ordre de passage." if row["active"] else
+          "Contenu désactivé : rangé en fin de liste, avec les contenus désactivés.", "ok")
+    # La liste se rouvre sur le contenu, à sa nouvelle place (cf. admin.html)
+    return redirect(url_for("admin") + f"#moved-{sid}")
 
 
 @app.route("/admin/slides/<int:sid>/move/<direction>", methods=["POST"])
 @login_required
 def slide_move(sid, direction):
-    """Déplace un contenu d'un cran (up / down) ou tout en haut / tout en bas (first / last)."""
+    """Déplace un contenu d'un cran (up / down) ou tout en haut / tout en bas (first / last),
+    à l'intérieur de son groupe tel qu'affiché dans la liste : contenus actifs, ou contenus
+    désactivés (regroupés en fin de liste). Les contenus de l'autre groupe gardent leur place
+    dans l'ordre de passage."""
     db = get_db()
-    ids = [r["id"] for r in db.execute("SELECT id FROM slides ORDER BY position, id")]
-    if sid in ids:
-        i = ids.index(sid)
-        j = {"up": i - 1, "down": i + 1, "first": 0, "last": len(ids) - 1}.get(direction, i)
-        if 0 <= j < len(ids) and j != i:
-            ids.insert(j, ids.pop(i))
+    rows = db.execute("SELECT id, active FROM slides ORDER BY position, id").fetchall()
+    me = next((r for r in rows if r["id"] == sid), None)
+    if me is not None:
+        slots = [k for k, r in enumerate(rows) if bool(r["active"]) == bool(me["active"])]
+        group = [rows[k]["id"] for k in slots]
+        i = group.index(sid)
+        j = {"up": i - 1, "down": i + 1, "first": 0, "last": len(group) - 1}.get(direction, i)
+        if 0 <= j < len(group) and j != i:
+            group.insert(j, group.pop(i))
+            ids = [r["id"] for r in rows]
+            for k, x in zip(slots, group):   # le groupe reprend les mêmes places, dans le nouvel ordre
+                ids[k] = x
             for pos, x in enumerate(ids):
                 db.execute("UPDATE slides SET position=? WHERE id=?", (pos, x))
             db.commit()
